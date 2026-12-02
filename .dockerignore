@@ -1,0 +1,33 @@
+# The image builds inside the container, so host build outputs and installed
+# dependencies never belong in the build context. Only rebuildable residue and
+# local state are excluded: every source directory stays, because the
+# workspace install and build read the whole tree.
+**/node_modules
+**/lib
+**/dist
+**/dist-exe
+**/*.tsbuildinfo
+.dsh-build
+.artifacts
+.cache
+.pnpm-store
+coverage
+.typert-*
+.node-next-types-*
+.doc-typecheck-*
+.oxlint-contract-*
+tmp
+
+# Local sessions, settings, and credentials.
+.env
+**/.env
+.sessions
+.storages
+.claude
+.vscode
+.idea
+.DS_Store
+
+# Nested checkouts would be copied as source and confuse the workspace globs.
+worktrees
+.agents/worktrees

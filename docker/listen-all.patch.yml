@@ -1,0 +1,19 @@
+# Overlay that binds the Web server to all interfaces inside the container.
+#
+# `dsh web --host 0.0.0.0` is refused on the command line because it would
+# expose remote code execution to a network; inside a container the network
+# namespace is that boundary, and what reaches the server is decided by the
+# published port instead (`compose.yaml` keeps it on host loopback). The
+# webserver schema accepts both bind addresses, so this row-level override is
+# the supported way to serve a container.
+#
+# A patch replaces the row's whole config, so every key the bundle layer sets is
+# restated here; the port keeps its runtime read, letting `dsh web --port` and
+# the container's DSH_PORT win.
+- id: webserver
+  config:
+    host: 0.0.0.0
+    port: !!js ctx.webStartup.port ?? 3080
+    compression: gzip
+    compressionLevel: 1
+    compressionThresholdBytes: 1024

@@ -1,0 +1,108 @@
+# DeepSeek Harness, built from this checkout and served on host loopback.
+#
+# Every value below is an environment substitution: copy .env.example to .env
+# beside this file to set them without editing YAML (compose reads .env from the
+# project directory). On Windows, run `docker compose build` from PowerShell;
+# docker/build.sh is the equivalent for a bash shell (WSL or Git Bash).
+name: deepseek-harness
+
+services:
+  deepseek-harness:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # The build reaches four networks: Docker Hub for the base image, Debian
+      # for the build toolchain, download.docker.com for the Docker client, and
+      # the npm registry for workspace dependencies. A network that blocks or
+      # throttles one of them fails the build — set mirrors through .env, or
+      # configure a proxy in Docker Desktop, before building.
+      args:
+        NODE_IMAGE: ${DSH_NODE_IMAGE:-node:24-bookworm-slim}
+        NPM_REGISTRY: ${DSH_NPM_REGISTRY:-}
+        # Mirror for the corepack download of the pinned pnpm, when the default
+        # npm registry is throttled, e.g. https://registry.npmmirror.com
+        COREPACK_NPM_REGISTRY: ${DSH_COREPACK_NPM_REGISTRY:-}
+        # Optional Debian archive host (scheme + host) when the default is
+        # throttled or returning intermittent 502s, e.g. https://mirrors.aliyun.com
+        APT_MIRROR: ${DSH_APT_MIRROR:-}
+    # `docker compose build` tags the locally built image here; docker/build.sh
+    # produces the same tag plus this checkout's version tag.
+    image: ${DEEPSEEK_HARNESS_IMAGE:-alliot/deepseek-harness:local}
+    restart: unless-stopped
+    # The image serves as the unprivileged `node` user (uid/gid 1000). On Linux,
+    # chown the bind-mounted workspace to that identity, or name another one here
+    # with DSH_UID/DSH_GID.
+    user: "${DSH_UID:-1000}:${DSH_GID:-1000}"
+    # The container's `node` user is not a member of the host's `docker` group,
+    # so the socket's group ownership is granted by numeric id. Read the id with
+    # `stat -c '%g' /var/run/docker.sock` (on a Linux host, or inside a container
+    # that already has the socket mounted). Docker Desktop for Windows normally
+    # needs no id here; an unused supplementary id is harmless.
+    group_add:
+      - "${DSH_DOCKER_GID:-999}"
+    ports:
+      # DeepSeek Harness has no authentication and can execute commands. Keep
+      # the published port on the Docker host's loopback interface; the in-page
+      # client also needs a secure context, so LAN access goes through an
+      # authenticated TLS front end rather than a bare published port.
+      - "127.0.0.1:${DSH_HOST_PORT:-3080}:3080"
+      - "18787:18787"
+      - "8787:8787"
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      # User-local tooling installed under the mounted home (for example the
+      # qmd wrapper copy in ~/.local/bin, or uv) is only reachable when that
+      # directory is on PATH. Keep the image's own order after it.
+      PATH: /home/node/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      # gh reads its token from the environment. Put the value in .env
+      # (GITHUB_TOKEN=...), never in this file; empty means anonymous access,
+      # which the API rate-limits to 60 requests per hour.
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      # Extra authorities the /api browser-trust fence accepts, comma-separated
+      # (`host` or `host:port`), for reaching the GUI by name. Not authentication.
+      DSH_TRUSTED_HOSTS: ${DSH_TRUSTED_HOSTS:-}
+      DSH_TELEMETRY_DISABLED: ${DSH_TELEMETRY_DISABLED-1}
+    volumes:
+      # DSH keeps sessions, settings, and credentials under $DSH_HOME, which is
+      # /home/node/.dsh inside this mount; the state therefore survives a
+      # recreate as long as the host directory does.
+      #- dsh-home:/home/node/.dsh
+      - type: bind
+        source: ${DSH_WORKSPACE:-./date/workspace}
+        target: /home/node
+      # Docker-out-of-docker: the container drives the daemon on the host through
+      # its socket, so commands inside reach everything that daemon can reach —
+      # creating containers, mounting host paths, and removing them again. No
+      # daemon runs in this image. Docker Desktop for Windows accepts this same
+      # source path. Point DSH_DOCKER_SOCKET at a restricting socket proxy
+      # instead of the daemon socket to narrow what the agent gets.
+      - type: bind
+        source: ${DSH_DOCKER_SOCKET:-/var/run/docker.sock}
+        target: /var/run/docker.sock
+      # Paths handed to the daemon resolve in the daemon's own filesystem, not in
+      # this container: a bind mount named inside `docker run` from here names a
+      # host directory. On Docker Desktop that filesystem is the Linux VM, so a
+      # Windows path such as C:\work cannot be passed — use a named volume, or on
+      # a Linux host mount the same directory at the same absolute path twice.
+    read_only: false
+    tmpfs:
+      # A tmpfs mount is `noexec` unless the option is named here, and DSH's
+      # native binding loader would otherwise fail on any binary it stages under
+      # /tmp. Tools the agent runs from /tmp need the same permission.
+      - /tmp:rw,exec,nosuid,nodev,size=1g
+    # Host NVIDIA GPUs, all of them (Docker's `--gpus all`). Requires the NVIDIA
+    # driver and nvidia-container-toolkit registered as the daemon's `nvidia`
+    # runtime, and Compose 2.30+ (Docker Desktop 4.38+); Docker Desktop supplies
+    # both through WSL 2. The runtime injects the driver and nvidia-smi, so the
+    # image stays driver-free, while a CUDA workload still installs its own
+    # userspace toolkit. A host without a GPU must drop this entry: an absent
+    # device fails the container at start. To expose only some devices, replace
+    # it with a deploy.resources.reservations.devices list (count or device_ids)
+    # and narrow each process with CUDA_VISIBLE_DEVICES. Containers DSH starts
+    # through the mounted socket request GPUs on their own command line.
+    gpus: all
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 10s
