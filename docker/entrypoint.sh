@@ -68,6 +68,20 @@ if [ -z "${DEEPSEEK_API_KEY:-}" ]; then
   echo "dsh: DEEPSEEK_API_KEY is unset; choose a model provider and enter its credential in the Web UI settings, or pass the variable" >&2
 fi
 
+# GitHub credential. `gh auth login` writes its token into the container's
+# home, so a recreate loses it; a token in the environment is re-read on every
+# call instead, which is what compose.yaml forwards as GITHUB_TOKEN. Pointing
+# git at gh's credential helper makes HTTPS pushes resolve the same token.
+if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
+  if command -v gh >/dev/null 2>&1; then
+    git config --global credential.https://github.com.helper '!gh auth git-credential'
+    git config --global credential.https://gist.github.com.helper '!gh auth git-credential'
+    echo "dsh: GitHub credentials resolve from the environment token" >&2
+  else
+    echo "dsh: GH_TOKEN/GITHUB_TOKEN is set but gh is missing; pushes to GitHub will not authenticate" >&2
+  fi
+fi
+
 echo "dsh: serving the Web GUI on port $DSH_PORT — open the 'dsh web:' URL printed below, which carries this launch's access token" >&2
 
 exec node "$DSH_BIN" "${args[@]}" "$@"
